@@ -24,6 +24,7 @@ Copyright (C) 2026 Brad Hager and contributors
 <p class="banner banner-danger" role="alert">{{t "layout.insecure_http"}}</p>
 {{- end}}
 <header class="site-header">
+<div class="site-header-inner">
   <a class="brand" href="/"><img src="{{asset "icon.svg"}}" alt="" width="24" height="24"> {{t "app.name"}}</a>
   {{- if .SignedIn}}
   <nav aria-label="{{t "layout.nav_label"}}">
@@ -38,7 +39,7 @@ Copyright (C) 2026 Brad Hager and contributors
     <a href="/diagnostics" {{if eq .Nav "diagnostics"}}aria-current="page"{{end}}>{{t "nav.diagnostics"}}</a>
     <a href="/settings/security" {{if eq .Nav "security"}}aria-current="page"{{end}}>{{t "nav.security"}}</a>
     <a href="/about" {{if eq .Nav "about"}}aria-current="page"{{end}}>{{t "nav.about"}}</a>
-    <form method="post" action="/logout" class="inline">
+    <form method="post" action="/logout" class="inline sign-out">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <button type="submit" class="link">{{t "layout.sign_out"}}</button>
     </form>
@@ -49,6 +50,7 @@ Copyright (C) 2026 Brad Hager and contributors
     <button type="button" class="chip" data-set-theme="dark" aria-pressed="{{if eq .Theme "dark"}}true{{else}}false{{end}}">{{t "layout.theme_dark"}}</button>
     <button type="button" class="chip" data-set-theme="light" aria-pressed="{{if eq .Theme "light"}}true{{else}}false{{end}}">{{t "layout.theme_light"}}</button>
   </div>
+</div>
 </header>
 <main id="main" tabindex="-1">
 {{- if .Flash}}<p class="flash" role="status">{{.Flash}}</p>{{end}}

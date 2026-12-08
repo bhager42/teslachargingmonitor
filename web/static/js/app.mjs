@@ -40,6 +40,23 @@ function initTheme() {
   }
 }
 
+// ---- Sticky menu bar: publish its height as --header-h so the CSS can keep
+// sticky content and scrolled-to or focused elements clear of it, and bring
+// the current page's item into view when the menu scrolls sideways. ----
+function initHeader() {
+  const header = document.querySelector('.site-header');
+  if (!header) return;
+  const root = document.documentElement;
+  const update = () => root.style.setProperty('--header-h', `${Math.ceil(header.getBoundingClientRect().height)}px`);
+  update();
+  if ('ResizeObserver' in window) new ResizeObserver(update).observe(header);
+  const nav = header.querySelector('nav');
+  const current = nav?.querySelector('[aria-current="page"]');
+  if (current && nav.scrollWidth > nav.clientWidth) {
+    nav.scrollLeft = current.offsetLeft - (nav.clientWidth - current.offsetWidth) / 2;
+  }
+}
+
 // ---- Relative times ("5 min ago") kept fresh. ----
 function ago(iso) {
   if (!iso) return msg('time.never');
@@ -220,6 +237,7 @@ class TcmonChart extends HTMLElement {
 
 if (!customElements.get('tcmon-chart')) customElements.define('tcmon-chart', TcmonChart);
 initTheme();
+initHeader();
 initLive();
 refreshTimes();
 setInterval(refreshTimes, 30000);
