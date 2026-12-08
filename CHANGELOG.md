@@ -6,6 +6,18 @@ and the project uses [Semantic Versioning](https://semver.org/). Container
 images for every release are at `ghcr.io/bhager42/teslachargingmonitor`,
 signed with cosign ([how to verify](docs/INSTALL_DOCKER.md#verify)).
 
+## [1.7.2] - 2026-12-08
+
+### Changed
+- **The top menu is now a menu bar that stays at the top of the page**
+  while you scroll, so long pages no longer need scrolling back up to move
+  around. The menu items are clearly marked buttons, with the current page
+  highlighted. On phones the menu is a single row you can swipe sideways,
+  and on very short screens (such as a phone held sideways) the bar scrolls
+  away with the page so it never covers too much of it.
+- Updated dependencies: `golang.org/x/crypto` 0.60.0 and `modernc.org/sqlite`
+  1.64.0.
+
 ## [1.7.1] - 2026-11-25
 
 No change to the app itself; this release updates the container image.
@@ -309,6 +321,7 @@ First published release.
   shell, signed with cosign, with SBOM and provenance. Install guides for
   TrueNAS SCALE 25.10+ and Docker/Podman.
 
+[1.7.2]: https://github.com/bhager42/teslachargingmonitor/compare/v1.7.1...v1.7.2
 [1.7.1]: https://github.com/bhager42/teslachargingmonitor/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/bhager42/teslachargingmonitor/compare/v1.6.2...v1.7.0
 [1.6.2]: https://github.com/bhager42/teslachargingmonitor/compare/v1.6.1...v1.6.2
