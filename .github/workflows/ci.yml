@@ -146,7 +146,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: Build tcmon and the simulator
@@ -209,7 +209,7 @@ jobs:
           docker compose -p ix-tcmon -f "$RUNNER_TEMP/truenas.yaml" logs tcmon | grep -q '"setup_token"'
           docker compose -p ix-tcmon -f "$RUNNER_TEMP/truenas.yaml" down --volumes
       - name: Vulnerability scan (Grype; fails on High/Critical with a fix)
-        uses: anchore/scan-action@27805bf3b4e84b4a5c980df22ed233c00390a439 # v7.4.2
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
         with:
           image: tcmon:ci
           fail-build: true
