@@ -114,7 +114,7 @@ type Definition struct {
 	Params        []ParamSpec
 	Defaults      Config
 	// NeedsCalibration marks rules whose thresholds have not been
-	// calibrated against real charging data (issue #1); they ship disabled.
+	// calibrated against real charging data (issue #89); they ship disabled.
 	NeedsCalibration bool
 	Eval             func(in Input, p Params, st *State) Result
 }
