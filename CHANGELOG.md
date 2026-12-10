@@ -6,6 +6,14 @@ and the project uses [Semantic Versioning](https://semver.org/). Container
 images for every release are at `ghcr.io/bhager42/teslachargingmonitor`,
 signed with cosign ([how to verify](docs/INSTALL_DOCKER.md#verify)).
 
+## [1.7.3] - 2026-12-10
+
+### Changed
+- The note on the **relay voltage** alert rule, which says its thresholds
+  are not yet calibrated, now links to issue #89, where calibration is
+  tracked. The rule stays off by default: real charging captures show it
+  needs a different approach before it can be turned on safely.
+
 ## [1.7.2] - 2026-12-08
 
 ### Changed
@@ -321,6 +329,7 @@ First published release.
   shell, signed with cosign, with SBOM and provenance. Install guides for
   TrueNAS SCALE 25.10+ and Docker/Podman.
 
+[1.7.3]: https://github.com/bhager42/teslachargingmonitor/compare/v1.7.2...v1.7.3
 [1.7.2]: https://github.com/bhager42/teslachargingmonitor/compare/v1.7.1...v1.7.2
 [1.7.1]: https://github.com/bhager42/teslachargingmonitor/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/bhager42/teslachargingmonitor/compare/v1.6.2...v1.7.0
