@@ -149,7 +149,7 @@
   "alerts.held_back": "held back",
   "alerts.acknowledged": "acknowledged",
   "rule.back": "← Alerts",
-  "rule.uncalibrated": "The thresholds for this rule have not been calibrated against real charging data yet and may alert during normal charging (see issue #1).",
+  "rule.uncalibrated": "The thresholds for this rule have not been calibrated against real charging data yet and may alert during normal charging (see issue #89).",
   "rule.for": "Must last at least (seconds)",
   "rule.min_samples": "Consecutive polls required",
   "rule.repeat": "Repeat while critical every (hours, 0 = never)",

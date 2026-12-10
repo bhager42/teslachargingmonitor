@@ -1565,7 +1565,7 @@ Dockerfile  LICENSE  README.md  SECURITY.md  CONTRIBUTING.md  CLAUDE.md
 | D19 | **Weekly digest email, optional** (off by default). | 2026-11-05 | Phase 8: one email a week (charging energy and cost, alerts, device health) to the email channels; no daily option. |
 | D20 | **Dead-man's-switch ping, optional** (off until a URL is entered). | 2026-11-05 | Phase 8: HTTPS GET/POST to a user-entered URL (healthchecks.io, Uptime Kuma push) after each successful poll; the service's grace period must exceed the poll interval (60 min by default). |
 | D21 | Prometheus `/metrics` **deferred** (not in v1.0). | 2026-11-05 | Phase 8 drops it; §4 row kept as a later option. InfluxDB, Home Assistant and MQTT stay in Later / stretch. |
-| D22 | **Default alert thresholds kept** for v1.0 (§15.1 item 7). | 2026-11-07 | All thresholds stay editable in the UI. `relay_voltage_abnormal` ships disabled until calibrated from more charging captures (issue #1, after 1.0). |
+| D22 | **Default alert thresholds kept** for v1.0 (§15.1 item 7). | 2026-11-07 | All thresholds stay editable in the UI. `relay_voltage_abnormal` ships disabled until calibrated from more charging captures (issue #89, after 1.0). |
 | D23 | **Session lifetime kept**: 12 h idle, 7 days maximum (item 14). | 2026-11-07 | No change to `internal/auth`. |
 | D24 | **Pricing as built is enough** (item 10a): flat $0.155/kWh default, optional off-peak price and monthly fee, energy-only cost by default, US dollars. | 2026-11-07 | No change; taxes or tiered rates would be a later feature. |
 | D25 | Items 1, 5, 6, 15, 16 and 23 **deferred past 1.0**. | 2026-11-07 | Power-sharing view, a second alert channel, InfluxDB/Home Assistant/MQTT and the TrueNAS community catalog stay in Later / stretch; the install guides already cover the network and dataset choices. |
@@ -1583,7 +1583,7 @@ kept without a change being requested.
 |---|---|---|
 | 1 | How many UWCs; power-sharing group? | One UWC (D1). Power-sharing **deferred past 1.0** (D25). |
 | 2 | Where the address is configured | Web GUI (D2). Reserving the UWC's IP in the router's DHCP is recommended in INSTALL_TRUENAS.md. |
-| 3 | Charging and plugged-in `/vitals` captures | Done: charging (26.26.10, v0.7.2) and plugged-in idle (26.34.0, v0.8.0). Calibrating the relay rule from them stays open in issue #1 (D22). |
+| 3 | Charging and plugged-in `/vitals` captures | Done: charging (26.26.10, v0.7.2) and plugged-in idle (26.34.0, v0.8.0). Issue #1 closed 2026-12-10; the captures showed the relay rule needs a different model (K2 reads 0 V while charging), so calibration moved to issue #89 (D22). |
 | 4 | Breaker, voltage, frequency | 60 A / 48 A, 240 V / 60 Hz (D17). |
 | 5 | Same VLAN as TrueNAS, or across a firewall? | **Deferred past 1.0** (D25); the client only needs HTTP to the Wall Connector on the LAN. |
 | 6 | A second alert channel | **Deferred past 1.0** (D25); email only (D7, D11). |
