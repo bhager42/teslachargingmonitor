@@ -6,6 +6,13 @@ and the project uses [Semantic Versioning](https://semver.org/). Container
 images for every release are at `ghcr.io/bhager42/teslachargingmonitor`,
 signed with cosign ([how to verify](docs/INSTALL_DOCKER.md#verify)).
 
+## [Unreleased]
+
+### Security
+- Built with Go 1.27.5, which fixes six vulnerabilities in the standard
+  library's `net/http`, `mime/multipart` and `encoding/json`: GO-2026-7037,
+  GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051 and GO-2026-7052.
+
 ## [1.7.3] - 2026-12-10
 
 ### Changed

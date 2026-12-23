@@ -70,7 +70,7 @@ lint: vet ## golangci-lint v2 built with the go.mod toolchain (see CONTRIBUTING.
 	golangci-lint run
 
 vuln: ## govulncheck
-	$(GORUN) golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
+	$(GORUN) golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
 headers: ## Verify SPDX license headers
 	./scripts/check-headers.sh
