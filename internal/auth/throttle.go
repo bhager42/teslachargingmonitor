@@ -9,6 +9,7 @@
 package auth
 
 import (
+	"slices"
 	"sync"
 	"time"
 )
@@ -43,7 +44,41 @@ func (t *Throttle) prune(list []time.Time, now time.Time) []time.Time {
 func (t *Throttle) Blocked(ip string) time.Duration {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	return t.blocked(ip, t.now())
+}
+
+// Reserve counts an attempt by ip as failed before it is checked, so that
+// parallel attempts cannot pass the limit together. When the attempt is
+// allowed (wait is 0), call release if it turns out not to be a failure.
+func (t *Throttle) Reserve(ip string) (release func(), wait time.Duration) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	now := t.now()
+	if wait := t.blocked(ip, now); wait > 0 {
+		return func() {}, wait
+	}
+	t.fails[ip] = append(t.fails[ip], now)
+	t.all = append(t.all, now)
+	return sync.OnceFunc(func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		t.all = removeOne(t.all, now)
+		if list := removeOne(t.fails[ip], now); len(list) > 0 {
+			t.fails[ip] = list
+		} else {
+			delete(t.fails, ip)
+		}
+	}), 0
+}
+
+func removeOne(list []time.Time, at time.Time) []time.Time {
+	if i := slices.IndexFunc(list, at.Equal); i >= 0 {
+		return slices.Delete(list, i, i+1)
+	}
+	return list
+}
+
+func (t *Throttle) blocked(ip string, now time.Time) time.Duration {
 	t.all = t.prune(t.all, now)
 	list := t.prune(t.fails[ip], now)
 	if len(list) == 0 {

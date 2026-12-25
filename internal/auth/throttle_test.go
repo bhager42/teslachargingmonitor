@@ -43,6 +43,33 @@ func TestThrottle(t *testing.T) {
 	}
 }
 
+func TestThrottleReserve(t *testing.T) {
+	now := time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)
+	th := NewThrottle(func() time.Time { return now })
+	var releases []func()
+	for range 5 {
+		release, wait := th.Reserve("a")
+		if wait != 0 {
+			t.Fatal("blocked within the limit")
+		}
+		releases = append(releases, release)
+	}
+	if _, wait := th.Reserve("a"); wait != 15*time.Minute {
+		t.Errorf("sixth attempt: wait = %v", wait)
+	}
+	releases[0]()
+	releases[0]() // only counts once
+	if _, wait := th.Reserve("a"); wait != 0 {
+		t.Errorf("released attempt still counted: %v", wait)
+	}
+	if _, wait := th.Reserve("a"); wait == 0 {
+		t.Error("released twice")
+	}
+	if len(th.all) != 5 {
+		t.Errorf("global count = %d", len(th.all))
+	}
+}
+
 func TestUserMessage(t *testing.T) {
 	if UserMessage(ErrBadPassword) == "" || UserMessage(CheckPolicy("x")) == "" || UserMessage(&ThrottledError{RetryAfter: time.Minute}) == "" {
 		t.Error("safe errors hidden")

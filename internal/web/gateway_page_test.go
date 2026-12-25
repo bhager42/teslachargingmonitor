@@ -112,6 +112,23 @@ func TestGatewaySettingsPage(t *testing.T) {
 		t.Errorf("after rename: %+v", g)
 	}
 
+	// Another device's certificate at a new address must not get the stored
+	// password; the same certificate is the same Gateway.
+	moved := cloneValues(edit)
+	moved.Set("address", "127.0.0.1:1")
+	moved.Set("trust", "1")
+	moved.Set("pin", strings.Repeat("cd", 32))
+	if r := f.post("/settings/gateway", moved); r.StatusCode != 400 || !strings.Contains(bodyOf(t, r), "customer password again") {
+		t.Errorf("new certificate without a password = %d", r.StatusCode)
+	}
+	moved.Set("pin", sim.Fingerprint())
+	if r := f.post("/settings/gateway", moved); r.StatusCode != 400 || strings.Contains(bodyOf(t, r), "customer password again") {
+		t.Errorf("same certificate at a new address = %d", r.StatusCode)
+	}
+	if g, _ := f.st.Gateway(ctx, gws[0].ID); g.Address != host {
+		t.Errorf("address saved after a failed test: %s", g.Address)
+	}
+
 	// Poll now.
 	if r := f.post("/settings/gateway/poll", url.Values{}); r.StatusCode != 303 || len(f.poll.polled) == 0 {
 		t.Errorf("poll now = %d %v", r.StatusCode, f.poll.polled)
