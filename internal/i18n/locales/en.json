@@ -727,6 +727,7 @@
   "notify.hint_app_password": "Gmail requires an app password: turn on 2-Step Verification, then create one at https://myaccount.google.com/apppasswords and paste it here.",
   "notify.hint_auth_rejected": "The username or password was rejected. For Gmail, use your full address and a 16-character app password, not your normal password.",
   "notify.hint_recipient_rejected": "A recipient address was rejected by the mail server. Check the To addresses.",
+  "notify.partial": "Sent, but the mail server refused some recipients: {addresses}. Check the To addresses. ({error})",
   "notify.hint_auth_required": "The server requires authentication. Enter a username and password.",
   "notify.hint_message_rejected": "The message was rejected. For Gmail, the From address must be your Gmail address or a verified alias.",
   "notify.hint_temporary": "The mail server is temporarily unavailable; delivery will be retried.",

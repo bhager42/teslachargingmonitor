@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"math/big"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -52,6 +53,9 @@ type Options struct {
 	AuthError string
 	// Reject lists recipient addresses answered with 550.
 	Reject []string
+	// Defer lists recipient addresses answered with 452 (transient) the
+	// first time.
+	Defer []string
 	// TempFail makes the first N MAIL commands fail with 421 (transient).
 	TempFail int
 }
@@ -81,6 +85,7 @@ type Server struct {
 	mu     sync.Mutex
 	msgs   []Message
 	temp   int
+	defers []string
 	wg     sync.WaitGroup
 }
 
@@ -95,7 +100,7 @@ func Start(opts Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{opts: opts, ln: ln, RootCAs: pool, temp: opts.TempFail,
+	s := &Server{opts: opts, ln: ln, RootCAs: pool, temp: opts.TempFail, defers: slices.Clone(opts.Defer),
 		CAPEM:  pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Certificate[0]}),
 		tlsCfg: &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}}
 	addr := ln.Addr().(*net.TCPAddr) //nolint:forcetypeassert // TCP listener
@@ -213,6 +218,10 @@ func (s *Server) handle(c net.Conn) {
 				ss.reply("550 5.1.1 The email account that you tried to reach does not exist")
 				continue
 			}
+			if s.deferred(to) {
+				ss.reply("452 4.2.2 The recipient's inbox is out of storage space")
+				continue
+			}
 			ss.to = append(ss.to, to)
 			ss.reply("250 2.1.5 OK")
 		case "DATA":
@@ -244,6 +253,18 @@ func (s *Server) handle(c net.Conn) {
 			ss.reply("502 5.5.2 unrecognized command")
 		}
 	}
+}
+
+// deferred reports whether to is answered with 452 this time.
+func (s *Server) deferred(to string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := slices.IndexFunc(s.defers, func(d string) bool { return strings.EqualFold(d, to) })
+	if i < 0 {
+		return false
+	}
+	s.defers = slices.Delete(s.defers, i, i+1)
+	return true
 }
 
 func (s *Server) auth(ss *session, arg string) {

@@ -95,7 +95,7 @@ func TestSendFailures(t *testing.T) {
 		{"wrong password", smtpmock.Options{}, SecurityStartTLS, "wrong", true, true, "app password, not your normal password", nil},
 		{"gmail needs app password", smtpmock.Options{AuthError: "534 5.7.9 Application-specific password required"},
 			SecurityStartTLS, pass, true, true, "myaccount.google.com/apppasswords", nil},
-		{"rejected recipient", smtpmock.Options{Reject: []string{"partner@example.com"}}, SecurityStartTLS, pass, true, true,
+		{"rejected recipient", smtpmock.Options{Reject: []string{"me@example.com", "partner@example.com"}}, SecurityStartTLS, pass, true, true,
 			"recipient address was rejected", nil},
 		{"plaintext refused", smtpmock.Options{Mode: smtpmock.PlainOnly}, SecurityStartTLS, pass, true, true,
 			"does not support encryption", ErrPlaintextRefused},
