@@ -6,6 +6,43 @@ and the project uses [Semantic Versioning](https://semver.org/). Container
 images for every release are at `ghcr.io/bhager42/teslachargingmonitor`,
 signed with cosign ([how to verify](docs/INSTALL_DOCKER.md#verify)).
 
+## [1.7.5] - 2026-12-25
+
+Fixes from a full code review. The database is upgraded automatically on
+first start; back it up first, as usual.
+
+### Security
+- **Many logins at once can no longer crash tcmon.** Anyone who could reach
+  the login page could make it run out of memory, or get past the limit on
+  wrong passwords. Attempts are now counted before they are checked, and
+  passwords are checked one at a time.
+- Stored passwords are only sent where they were entered for. Changing the
+  SMTP server, port or username asks for the email password again, and so
+  does a new Gateway address with a different certificate.
+
+### Fixed
+- **An alert is no longer lost when the database cannot be written** (for
+  example, a full disk) at the moment it fires; it is sent on a later poll.
+- An alert email is no longer sent over and over when tcmon cannot record
+  that it was sent.
+- One refused recipient address no longer stops the email for everyone on
+  the channel. The others get it, and the refused address is shown on the
+  Notifications page.
+- An alert that becomes critical while snoozed is sent when the snooze ends,
+  and so is a reminder that fell due during the snooze.
+- Turning off a rule ends its active alert, instead of leaving it on the
+  dashboard.
+- A charger or Gateway added after deleting another one no longer inherits
+  the old one's alerts.
+- A Gateway reply without its solar data no longer makes the next one count
+  the lifetime total as new production. Readings already stored are not
+  changed.
+- The dashboard's session cost covers the whole session when the car has
+  been plugged in for more than 48 hours.
+- The 1-year session energy chart is no longer empty.
+- Backup downloads are no longer cut off after 30 seconds, and a download
+  that fails is logged.
+
 ## [1.7.4] - 2026-12-25
 
 No change to how the app works; this release picks up security fixes.
@@ -342,6 +379,7 @@ First published release.
   shell, signed with cosign, with SBOM and provenance. Install guides for
   TrueNAS SCALE 25.10+ and Docker/Podman.
 
+[1.7.5]: https://github.com/bhager42/teslachargingmonitor/compare/v1.7.4...v1.7.5
 [1.7.4]: https://github.com/bhager42/teslachargingmonitor/compare/v1.7.3...v1.7.4
 [1.7.3]: https://github.com/bhager42/teslachargingmonitor/compare/v1.7.2...v1.7.3
 [1.7.2]: https://github.com/bhager42/teslachargingmonitor/compare/v1.7.1...v1.7.2
