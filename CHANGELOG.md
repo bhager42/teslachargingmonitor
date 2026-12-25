@@ -6,12 +6,18 @@ and the project uses [Semantic Versioning](https://semver.org/). Container
 images for every release are at `ghcr.io/bhager42/teslachargingmonitor`,
 signed with cosign ([how to verify](docs/INSTALL_DOCKER.md#verify)).
 
-## [Unreleased]
+## [1.7.4] - 2026-12-25
+
+No change to how the app works; this release picks up security fixes.
 
 ### Security
 - Built with Go 1.27.5, which fixes six vulnerabilities in the standard
   library's `net/http`, `mime/multipart` and `encoding/json`: GO-2026-7037,
   GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051 and GO-2026-7052.
+
+### Changed
+- Updated dependencies: `golang.org/x/crypto` 0.62.0 and `golang.org/x/text`
+  0.45.0.
 
 ## [1.7.3] - 2026-12-10
 
@@ -336,6 +342,7 @@ First published release.
   shell, signed with cosign, with SBOM and provenance. Install guides for
   TrueNAS SCALE 25.10+ and Docker/Podman.
 
+[1.7.4]: https://github.com/bhager42/teslachargingmonitor/compare/v1.7.3...v1.7.4
 [1.7.3]: https://github.com/bhager42/teslachargingmonitor/compare/v1.7.2...v1.7.3
 [1.7.2]: https://github.com/bhager42/teslachargingmonitor/compare/v1.7.1...v1.7.2
 [1.7.1]: https://github.com/bhager42/teslachargingmonitor/compare/v1.7.0...v1.7.1
