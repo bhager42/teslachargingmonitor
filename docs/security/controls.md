@@ -28,7 +28,7 @@ All validation happens in Go on the server; HTML attributes such as `min`,
 | Electricity price | 0–100 per kWh, monthly fee 0–100 000, off-peak times within the day (minute 0–1439) | `store` (`ErrBadRate`) |
 | Password | 12–128 characters after NFKC normalisation; not a common/breached password; not a context word | `auth.CheckPolicy` |
 | Device responses | Untrusted: ≤ 64 KiB, 5 s timeout, no redirects, strict JSON decoding into typed structs, per-field plausible ranges; out-of-range fields are kept but flagged invalid and never drive alerts | `wallconnector.Decode*`, `Report` |
-| Request bodies / headers | Forms ≤ 64 KiB; headers ≤ 16 KiB; read 15 s, write 30 s (backup downloads: 1 min without progress), idle 2 min | `limitBody`, `http.Server` |
+| Request bodies / headers | Forms ≤ 64 KiB; headers ≤ 16 KiB; read 15 s, write 30 s (backup and readings downloads: 1 min without progress), idle 2 min | `limitBody`, `http.Server` |
 
 Combined-field rules (V2.1.2, V2.2.3): max current against breaker size;
 alert repeat at least 15 minutes when set; a shorter retention requires an

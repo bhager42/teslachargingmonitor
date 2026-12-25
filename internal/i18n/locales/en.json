@@ -75,6 +75,7 @@
   "device.history_title": "History",
   "device.range_label": "Time range",
   "device.loading": "Loading…",
+  "device.export_failed": "Export failed",
   "device.download_csv": "Download readings as CSV ({range})",
   "device.lifetime_title": "Lifetime",
   "device.device_title": "Device",
