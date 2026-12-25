@@ -40,8 +40,9 @@ first start; back it up first, as usual.
 - The dashboard's session cost covers the whole session when the car has
   been plugged in for more than 48 hours.
 - The 1-year session energy chart is no longer empty.
-- Backup downloads are no longer cut off after 30 seconds, and a download
-  that fails is logged.
+- Backup and readings (CSV) downloads are no longer cut off after 30 seconds,
+  and a download that fails is logged.
+- A slow readings download no longer holds up polling and alerts.
 
 ## [1.7.4] - 2026-12-25
 
