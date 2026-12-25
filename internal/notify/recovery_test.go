@@ -81,8 +81,7 @@ func TestDeferredRecipientIsRetriedAlone(t *testing.T) {
 }
 
 func TestUnwritableDatabaseDoesNotResend(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-	defer cancel()
+	ctx := context.Background()
 	e := newEnv(t, smtpmock.Options{})
 	ci := e.addChannel(t, nil)
 	_ = e.d.Enqueue(ctx, []alerts.Notification{note("overcurrent", alerts.Critical, 1)})
@@ -96,7 +95,18 @@ func TestUnwritableDatabaseDoesNotResend(t *testing.T) {
 		CREATE TRIGGER f2 BEFORE UPDATE ON notify_deliveries BEGIN SELECT RAISE(ABORT, 'disk full'); END`); err != nil {
 		t.Fatal(err)
 	}
-	e.d.Run(ctx, make(chan []alerts.Notification)) // until the timeout
+	// Let the worker run for a while after the first send, however long the
+	// send itself takes on a slow machine.
+	runCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	go func() {
+		for runCtx.Err() == nil && len(e.smtp.Messages()) == 0 {
+			time.Sleep(5 * time.Millisecond)
+		}
+		time.Sleep(300 * time.Millisecond)
+		cancel()
+	}()
+	e.d.Run(runCtx, make(chan []alerts.Notification))
 	if n := len(e.smtp.Messages()); n != 1 {
 		t.Errorf("sent %d times", n)
 	}
@@ -104,7 +114,6 @@ func TestUnwritableDatabaseDoesNotResend(t *testing.T) {
 		t.Errorf("worker tried %d times without waiting", n)
 	}
 
-	ctx = context.Background()
 	if err := e.d.DeliverDue(ctx); err == nil {
 		t.Error("write error not reported")
 	}
