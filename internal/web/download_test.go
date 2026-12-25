@@ -9,13 +9,19 @@
 package web
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/bhager42/teslachargingmonitor/internal/store"
+	"github.com/bhager42/teslachargingmonitor/internal/wallconnector"
+	"github.com/bhager42/teslachargingmonitor/internal/wcsim"
 )
 
 // A download that takes longer than the server's write timeout completes.
@@ -59,5 +65,54 @@ func TestSendFileOutlastsWriteTimeout(t *testing.T) {
 			t.Errorf("h2=%v: %v", h2, err)
 		}
 		ts.Close()
+	}
+}
+
+// probeWriter uses the database during the first write to the client.
+type probeWriter struct {
+	*httptest.ResponseRecorder
+	st     *store.Store
+	probed bool
+	err    error
+}
+
+func (p *probeWriter) Write(b []byte) (int, error) {
+	if !p.probed {
+		p.probed = true
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_, p.err = p.st.Devices(ctx)
+	}
+	return p.ResponseRecorder.Write(b)
+}
+
+// A client that reads the CSV slowly must not hold up polling, which needs
+// the store's only database connection.
+func TestExportDoesNotHoldDatabase(t *testing.T) {
+	f := newFull(t)
+	d := f.addDevice()
+	sc, _ := wcsim.Lookup("charging")
+	st, _ := sc.State(time.Hour)
+	const rows = 200 // more than the CSV writer buffers
+	for i := range rows {
+		if err := f.st.SaveSnapshot(t.Context(), d.ID, &wallconnector.Snapshot{FetchedAt: f.clk.now().Add(-time.Duration(i+1) * time.Minute),
+			Version: st.Version, Vitals: st.Vitals, Lifetime: st.Lifetime, WifiStatus: st.WifiStatus,
+			Reports: map[wallconnector.Endpoint]wallconnector.Report{}}, nil, 1, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := httptest.NewRequest(http.MethodGet, "https://192.168.1.10:8443/devices/"+itoa(d.ID)+"/export.csv?range=24h", nil)
+	r.RemoteAddr = "192.168.1.50:51000"
+	cookie(f.c)(r)
+	w := &probeWriter{ResponseRecorder: httptest.NewRecorder(), st: f.st}
+	f.srv.Handler().ServeHTTP(w, r)
+	if w.Code != http.StatusOK || strings.Count(w.Body.String(), "\n") != rows+1 || w.Header().Get("Content-Length") != itoa(int64(w.Body.Len())) {
+		t.Errorf("export = %d, %d bytes, Content-Length %q", w.Code, w.Body.Len(), w.Header().Get("Content-Length"))
+	}
+	if !w.probed || w.err != nil {
+		t.Errorf("database unavailable during the download: %v", w.err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(f.dir, ".export-*")); len(left) != 0 {
+		t.Errorf("temporary files left: %v", left)
 	}
 }
