@@ -48,6 +48,13 @@ func TestSeriesLatestAndExport(t *testing.T) {
 	if err != nil || len(year) == 0 || len(year) > 101 {
 		t.Errorf("1y series (rollups) = %d points, %v", len(year), err)
 	}
+	// Every chart has data at 1y, whether or not the metric is rolled up.
+	for _, m := range SeriesMetrics {
+		pts, err := s.Series(ctx, d.ID, m.Key, t0.Add(-365*24*time.Hour), t0, 100)
+		if err != nil || len(pts) == 0 {
+			t.Errorf("1y %s = %d points, %v", m.Key, len(pts), err)
+		}
+	}
 	kwh, _ := s.Series(ctx, d.ID, "lifetime_energy_kwh", t0.Add(-24*time.Hour), t0, 50)
 	if len(kwh) == 0 || kwh[0].Avg < 433 || kwh[0].Avg > 434 {
 		t.Errorf("kWh scaling: %+v", kwh)

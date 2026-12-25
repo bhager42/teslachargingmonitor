@@ -13,6 +13,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/bhager42/teslachargingmonitor/internal/i18n"
@@ -107,7 +108,8 @@ type SeriesPoint struct {
 }
 
 // rawSeriesWindow is how far back raw readings are used; older ranges use
-// the hourly rollups when the metric has them.
+// the hourly rollups when the metric has them (see RollupMetrics) and raw
+// readings otherwise.
 const rawSeriesWindow = 35 * 24 * time.Hour
 
 // ErrUnknownMetric is returned for metrics not in SeriesMetrics.
@@ -124,7 +126,7 @@ func (s *Store) Series(ctx context.Context, deviceID int64, metric string, from,
 		maxPoints = 10
 	}
 	bucket := max(to.Sub(from).Milliseconds()/int64(maxPoints), 1)
-	useRollups := to.Sub(from) > rawSeriesWindow && m.table == "readings_vitals"
+	useRollups := to.Sub(from) > rawSeriesWindow && m.table == "readings_vitals" && slices.Contains(RollupMetrics, m.column)
 	var q string
 	var args []any
 	if useRollups {
