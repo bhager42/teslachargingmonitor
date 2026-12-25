@@ -15,7 +15,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -229,7 +231,9 @@ func (s *Server) series(w http.ResponseWriter, r *http.Request, _ auth.Session) 
 	_ = json.NewEncoder(w).Encode(map[string]any{"metric": metric, "label": m.Label, "unit": unit, "points": pts})
 }
 
-// exportCSV streams readings for the selected range.
+// exportCSV sends the readings of the selected range. They are first written
+// to a temporary file: the store has a single database connection, and
+// streaming the rows to a slow client would hold up polling and alerts.
 func (s *Server) exportCSV(w http.ResponseWriter, r *http.Request, _ auth.Session) {
 	d, ok := s.deviceFromPath(w, r)
 	if !ok {
@@ -239,9 +243,38 @@ func (s *Server) exportCSV(w http.ResponseWriter, r *http.Request, _ auth.Sessio
 	if !ok {
 		span = 30 * 24 * time.Hour
 	}
+	// Reading a long history can outlast the server's write timeout.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
+	fail := func(err error) {
+		s.log.Error("csv export", "err", err)
+		s.renderError(w, r, http.StatusInternalServerError, tr.T("device.export_failed"), tr.T("error.see_log"))
+	}
+	f, err := os.CreateTemp(s.cfg.DataDir, ".export-*.csv")
+	if err != nil {
+		fail(err)
+		return
+	}
+	defer func() {
+		_ = f.Close()
+		_ = os.Remove(f.Name())
+	}()
 	now := s.now()
+	if err := s.writeReadingsCSV(r.Context(), f, d.ID, now.Add(-span), now.Add(time.Minute)); err != nil {
+		fail(err)
+		return
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		fail(err)
+		return
+	}
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="tcmon-device-%d-%s.csv"`, d.ID, now.Format("20060102")))
+	if err := sendFile(w, f); err != nil {
+		s.log.Error("csv download did not complete", "err", err)
+	}
+}
+
+func (s *Server) writeReadingsCSV(ctx context.Context, w io.Writer, deviceID int64, from, to time.Time) error {
 	cw := csv.NewWriter(w)
 	_ = cw.Write([]string{"time_utc", "vehicle_connected", "contactor_closed", "current_a", "grid_v", "grid_hz",
 		"handle_temp_c", "pcba_temp_c", "mcu_temp_c", "session_energy_wh", "evse_state"})
@@ -252,15 +285,13 @@ func (s *Server) exportCSV(w http.ResponseWriter, r *http.Request, _ auth.Sessio
 		}
 		return fmt.Sprint(v)
 	}
-	err := s.st.ExportVitals(r.Context(), d.ID, now.Add(-span), now.Add(time.Minute), func(e store.ExportRow) error {
+	err := s.st.ExportVitals(ctx, deviceID, from, to, func(e store.ExportRow) error {
 		return cw.Write([]string{e.TS.Format(time.RFC3339), strconv.FormatBool(e.VehicleConnected),
 			strconv.FormatBool(e.ContactorClosed), f(e.CurrentA), f(e.GridV), f(e.GridHz), f(e.HandleC), f(e.PCBAC),
 			f(e.MCUC), f(e.SessionWh), f(e.EVSEState)})
 	})
 	cw.Flush()
-	if err != nil {
-		s.log.Error("csv export", "err", err)
-	}
+	return errors.Join(err, cw.Error())
 }
 
 // pollNow asks the poller for an immediate poll.
