@@ -59,13 +59,25 @@ func (r Report) Clean() bool {
 	return len(r.Unknown) == 0 && len(r.Missing) == 0 && len(r.Invalid) == 0
 }
 
-// IsInvalid reports whether field has a recorded problem.
+// IsInvalid reports whether field, or an object it is part of, has a
+// recorded problem.
 func (r Report) IsInvalid(field string) bool {
-	return slices.ContainsFunc(r.Invalid, func(e FieldError) bool { return e.Field == field })
+	return slices.ContainsFunc(r.Invalid, func(e FieldError) bool { return covers(e.Field, field) })
 }
 
-// IsMissing reports whether field was expected but absent.
-func (r Report) IsMissing(field string) bool { return slices.Contains(r.Missing, field) }
+// IsMissing reports whether field was expected but absent, on its own or
+// with an object it is part of.
+func (r Report) IsMissing(field string) bool {
+	return slices.ContainsFunc(r.Missing, func(m string) bool { return covers(m, field) })
+}
+
+// covers reports whether a problem with path also affects field: when a
+// whole object is absent only the object is reported ("solar" for
+// "solar.energy_exported").
+func covers(path, field string) bool {
+	rest, ok := strings.CutPrefix(field, path)
+	return ok && (rest == "" || rest[0] == '.')
+}
 
 // Untrusted reports whether field is missing or invalid.
 func (r Report) Untrusted(field string) bool { return r.IsMissing(field) || r.IsInvalid(field) }

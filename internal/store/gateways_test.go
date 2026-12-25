@@ -11,6 +11,7 @@ package store
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bhager42/teslachargingmonitor/internal/energy"
 	"github.com/bhager42/teslachargingmonitor/internal/gateway"
 	"github.com/bhager42/teslachargingmonitor/internal/secrets"
 )
@@ -357,5 +359,50 @@ func TestSiteSamples(t *testing.T) {
 	}
 	if has, _ := s.HasGateway(ctx); !has {
 		t.Error("HasGateway")
+	}
+}
+
+// A reply without the solar block must not count as a counter of zero: the
+// next one would look like a lifetime of production.
+func TestMissingSolarBlockIsNotZero(t *testing.T) {
+	ctx := context.Background()
+	s := openTest(t)
+	g := addGateway(t, s, testBox(t))
+	at := time.Date(2026, 11, 16, 13, 0, 0, 0, time.UTC)
+	for i := range 3 {
+		snap := fixtureSnapshot(t, at.Add(time.Duration(i)*time.Hour))
+		if i == 1 {
+			body, err := os.ReadFile("../../testdata/fixtures/gateway/26.34.2/meters_aggregates.day.json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var m map[string]any
+			if err := json.Unmarshal(body, &m); err != nil {
+				t.Fatal(err)
+			}
+			m["solar"] = nil
+			body, _ = json.Marshal(m)
+			var rep gateway.Report
+			if snap.Aggregates, rep, err = gateway.DecodeAggregates(body); err != nil {
+				t.Fatal(err)
+			}
+			snap.Reports[gateway.EndpointAggregates] = rep
+		}
+		if err := s.SaveGatewaySnapshot(ctx, g.ID, snap, nil, nil, 1, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rs, err := s.SiteReadings(ctx, g.ID, at, at.Add(3*time.Hour))
+	if err != nil || len(rs) != 3 || rs[1].SolarExportedWh != nil || rs[1].SolarW != nil || rs[1].LoadW == nil {
+		t.Fatalf("readings = %+v, %v", rs, err)
+	}
+	samples, err := s.SiteSamples(ctx, at, at.Add(3*time.Hour))
+	if err != nil || len(samples) != 2 {
+		t.Fatalf("samples = %+v, %v", samples, err)
+	}
+	for _, x := range energy.SiteIntervals(samples) {
+		if x.SolarWh != 0 {
+			t.Errorf("counted %.0f Wh of solar", x.SolarWh)
+		}
 	}
 }

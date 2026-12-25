@@ -11,6 +11,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"time"
 
 	"github.com/bhager42/teslachargingmonitor/internal/energy"
@@ -107,6 +108,19 @@ func (s *Store) EnergySamples(ctx context.Context, deviceID int64, from, to time
 		out = append(out, energy.Sample{TS: fromMS(ts), Wh: float64(wh)})
 	}
 	return out, rows.Err()
+}
+
+// LastUnplugged returns the time of the newest poll before to at which no
+// car was plugged in: the current session starts after it. It is the Unix
+// epoch when every stored poll shows a car.
+func (s *Store) LastUnplugged(ctx context.Context, deviceID int64, to time.Time) (time.Time, error) {
+	var ts int64
+	err := s.db.QueryRowContext(ctx, `SELECT ts FROM readings_vitals WHERE device_id = ? AND ts < ?
+		AND vehicle_connected = 0 AND contactor_closed = 0 ORDER BY ts DESC LIMIT 1`, deviceID, ms(to)).Scan(&ts)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Unix(0, 0).UTC(), nil
+	}
+	return fromMS(ts), err
 }
 
 // PlugSamples returns per-poll plug state, current and lifetime energy in

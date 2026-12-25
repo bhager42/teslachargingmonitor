@@ -142,7 +142,11 @@ func (s *Server) costFields(ctx context.Context, c *DeviceCard, deviceID int64) 
 		t := p.Total(energy.Intervals(samples, p), monthStart, now.Add(time.Minute))
 		c.Fields["month_cost"] = money(t.Cost, cur) + " · " + fmtNum(t.KWh, "kWh", 1)
 	}
-	if ps, err := s.st.PlugSamples(ctx, deviceID, now.Add(-48*time.Hour), now.Add(time.Minute)); err == nil {
+	from, err := s.st.LastUnplugged(ctx, deviceID, now.Add(time.Minute))
+	if err != nil {
+		return
+	}
+	if ps, err := s.st.PlugSamples(ctx, deviceID, from, now.Add(time.Minute)); err == nil {
 		if ss := energy.Sessions(ps, p); len(ss) > 0 && ss[len(ss)-1].Ongoing {
 			c.Fields["session_cost"] = money(ss[len(ss)-1].Cost, cur)
 		}

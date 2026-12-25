@@ -157,6 +157,18 @@ func TestCardShowsCosts(t *testing.T) {
 	if !strings.Contains(body, `data-field="session_cost">$1.78`) || !strings.Contains(body, "Session cost") {
 		t.Errorf("session cost missing from card")
 	}
+
+	// Still plugged in days later: the cost covers the whole session.
+	for h := 2; h <= 96; h++ {
+		if err := f.st.SaveSnapshot(context.Background(), d.ID, &wallconnector.Snapshot{FetchedAt: start.Add(time.Duration(h) * time.Hour), Version: cs.Version,
+			Vitals: cs.Vitals, Lifetime: cs.Lifetime, WifiStatus: cs.WifiStatus, Reports: map[wallconnector.Endpoint]wallconnector.Report{}}, nil, 1, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.clk.add(95 * time.Hour)
+	if c := f.srv.cardFor(context.Background(), d, "C"); c.Fields["session_cost"] != "$1.78" {
+		t.Errorf("session cost after 4 days = %q", c.Fields["session_cost"])
+	}
 }
 
 func TestPriceFormatting(t *testing.T) {

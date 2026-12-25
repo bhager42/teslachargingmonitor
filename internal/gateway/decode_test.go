@@ -162,6 +162,15 @@ func TestDecodeProblemsUseDottedPaths(t *testing.T) {
 	if !reflect.DeepEqual(rep.Missing, wantMissing) || !rep.IsInvalid("load") {
 		t.Errorf("aggregates report = %+v", rep)
 	}
+	// A problem with a whole object covers its fields, and only those.
+	for field, want := range map[string]bool{
+		"solar.energy_exported": true, "battery.instant_power": true, "load.energy_imported": true,
+		"site.energy_imported": true, "site.instant_power": false, "solarium.x": false, "site": false,
+	} {
+		if rep.Untrusted(field) != want {
+			t.Errorf("Untrusted(%s) = %v", field, !want)
+		}
+	}
 }
 
 func TestDecodeRejectsWrongShapes(t *testing.T) {

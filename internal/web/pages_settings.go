@@ -10,6 +10,7 @@ package web
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -127,6 +128,8 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request, sess auth.
 
 // backup streams a consistent copy of the database.
 func (s *Server) backup(w http.ResponseWriter, r *http.Request, _ auth.Session) {
+	// Copying a large database can outlast the server's write timeout.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 	dir, err := os.MkdirTemp(filepath.Join(s.cfg.DataDir), ".backup-")
 	if err != nil {
 		s.renderError(w, r, http.StatusInternalServerError, tr.T("settings.backup_failed"), tr.T("settings.backup_err_temp"))
@@ -148,7 +151,34 @@ func (s *Server) backup(w http.ResponseWriter, r *http.Request, _ auth.Session) 
 	s.auditUI(r, "backup_downloaded", nil)
 	w.Header().Set("Content-Type", "application/vnd.sqlite3")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="tcmon-backup-%s.db"`, s.now().Format("20060102-1504")))
-	_, _ = io.Copy(w, f)
+	if err := sendFile(w, f); err != nil {
+		s.log.Error("backup download did not complete", "err", err)
+	}
+}
+
+// stallTimeout ends a download whose client stops reading.
+const stallTimeout = time.Minute
+
+// sendFile sends f with its length, so a client notices a truncated
+// download. It may take as long as it needs while the client keeps reading;
+// the server's write timeout would cut large files off.
+func sendFile(w http.ResponseWriter, f *os.File) error {
+	fi, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	w.Header().Set("Content-Length", strconv.FormatInt(fi.Size(), 10))
+	rc := http.NewResponseController(w)
+	for {
+		if err := rc.SetWriteDeadline(time.Now().Add(stallTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			return err
+		}
+		if _, err := io.CopyN(w, f, 256<<10); errors.Is(err, io.EOF) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+	}
 }
 
 type diagDevice struct {
