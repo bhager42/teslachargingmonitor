@@ -103,7 +103,7 @@ type EmailSettings struct {
 	MonthlyDigest bool
 	Email         EmailConfig
 	// Password is the SMTP (Gmail app) password. On update, an empty
-	// value keeps the stored one.
+	// value keeps the stored one (see UpdateEmailChannel).
 	Password secrets.Secret
 }
 
@@ -177,7 +177,9 @@ func (d *Dispatcher) CreateEmailChannel(ctx context.Context, s EmailSettings) (C
 	return d.info(ch)
 }
 
-// UpdateEmailChannel saves new settings; an empty password keeps the old one.
+// UpdateEmailChannel saves new settings; an empty password keeps the old
+// one, unless the mail server or account changed: the stored password must
+// only ever be sent where the owner entered it for.
 func (d *Dispatcher) UpdateEmailChannel(ctx context.Context, id int64, s EmailSettings) (ChannelInfo, error) {
 	if err := s.validate(); err != nil {
 		return ChannelInfo{}, err
@@ -185,6 +187,15 @@ func (d *Dispatcher) UpdateEmailChannel(ctx context.Context, id int64, s EmailSe
 	ch, err := d.st.NotifyChannel(ctx, id)
 	if err != nil {
 		return ChannelInfo{}, err
+	}
+	if !s.Password.IsSet() && s.Email.Username != "" {
+		var old EmailConfig
+		if err := json.Unmarshal(ch.Config, &old); err != nil {
+			return ChannelInfo{}, fmt.Errorf("notify: channel %d config: %w", ch.ID, err)
+		}
+		if old.Host != s.Email.Host || old.Port != s.Email.Port || old.Username != s.Email.Username {
+			return ChannelInfo{}, tr.Err("notify.err_password_again")
+		}
 	}
 	if s.Password.IsSet() {
 		if ch.SecretEnc, err = d.seal(s.Password); err != nil {

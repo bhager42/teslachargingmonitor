@@ -14,6 +14,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -249,5 +251,56 @@ func TestSessionTimeouts(t *testing.T) {
 	clk.t = clk.t.Add(7*24*time.Hour + time.Minute)
 	if _, err := m2.Session(ctx, c2.Value); !errors.Is(err, ErrNoSession) {
 		t.Error("absolute timeout not enforced")
+	}
+}
+
+// Parallel guesses must not pass the limit together, nor hash together.
+func TestParallelLogins(t *testing.T) {
+	ctx := context.Background()
+	m, st, _ := newManager(t)
+	h, err := Hash(pw, fast)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetPasswordHash(ctx, h, m.cfg.Now()); err != nil {
+		t.Fatal(err)
+	}
+	var wrong, throttled atomic.Int32
+	var wg sync.WaitGroup
+	for range 20 {
+		wg.Go(func() {
+			_, err := m.Login(ctx, "not the password", "ip", "ua", false)
+			var te *ThrottledError
+			switch {
+			case errors.Is(err, ErrBadPassword):
+				wrong.Add(1)
+			case errors.As(err, &te):
+				throttled.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if wrong.Load() != 5 || throttled.Load() != 15 {
+		t.Errorf("evaluated %d, throttled %d", wrong.Load(), throttled.Load())
+	}
+	// Correct logins are never counted.
+	for range 60 {
+		if _, err := m.Login(ctx, pw, "owner", "ua", false); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// A request that gives up while waiting for its turn is not a failure.
+	m.hashing <- struct{}{}
+	gone, cancel := context.WithCancel(ctx)
+	cancel()
+	for range 6 {
+		if _, err := m.Login(gone, pw, "slow", "ua", false); !errors.Is(err, context.Canceled) {
+			t.Errorf("abandoned login = %v", err)
+		}
+	}
+	<-m.hashing
+	if _, err := m.Login(ctx, pw, "slow", "ua", false); err != nil {
+		t.Errorf("login after abandoned ones = %v", err)
 	}
 }

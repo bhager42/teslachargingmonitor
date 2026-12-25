@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -78,6 +79,7 @@ type Manager struct {
 	st       *store.Store
 	cfg      Config
 	throttle *Throttle
+	hashing  chan struct{} // held while computing a password hash
 
 	mu           sync.Mutex
 	setupToken   string
@@ -108,7 +110,36 @@ func NewManager(st *store.Store, cfg Config) *Manager {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.New(slog.DiscardHandler)
 	}
-	return &Manager{st: st, cfg: cfg, throttle: NewThrottle(cfg.Now)}
+	return &Manager{st: st, cfg: cfg, throttle: NewThrottle(cfg.Now), hashing: make(chan struct{}, 1)}
+}
+
+// withHasher runs fn, which computes password hashes, while no other
+// request does. Each hash needs 64 MiB (DefaultParams) and the container is
+// limited to 128 MiB, so parallel logins would otherwise get tcmon killed.
+func (m *Manager) withHasher(ctx context.Context, fn func()) error {
+	select {
+	case m.hashing <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-m.hashing }()
+	defer runtime.GC() // free the hash's memory before the next one needs as much
+	fn()
+	return nil
+}
+
+func (m *Manager) verify(ctx context.Context, hash, password string) (ok, rehash bool, err error) {
+	if herr := m.withHasher(ctx, func() { ok, rehash, err = Verify(hash, password, m.cfg.Params) }); herr != nil {
+		return false, false, herr
+	}
+	return ok, rehash, err
+}
+
+func (m *Manager) hash(ctx context.Context, password string) (h string, err error) {
+	if herr := m.withHasher(ctx, func() { h, err = Hash(password, m.cfg.Params) }); herr != nil {
+		return "", herr
+	}
+	return h, err
 }
 
 // Bootstrap is how the initial password may be provided (plan §9).
@@ -276,30 +307,36 @@ func (m *Manager) newSession(ctx context.Context, ip, ua string, remember bool) 
 
 // Login verifies the password and starts a new session.
 func (m *Manager) Login(ctx context.Context, password, ip, ua string, remember bool) (SessionCookie, error) {
-	if wait := m.throttle.Blocked(ip); wait > 0 {
+	release, wait := m.throttle.Reserve(ip)
+	if wait > 0 {
 		m.audit(ctx, ip, "login_throttled", nil)
 		return SessionCookie{}, &ThrottledError{RetryAfter: wait}
 	}
 	hash, _, err := m.st.PasswordHash(ctx)
 	if errors.Is(err, store.ErrNotFound) {
-		VerifyDummy(password, m.cfg.Params)
+		defer release()
+		if err := m.withHasher(ctx, func() { VerifyDummy(password, m.cfg.Params) }); err != nil {
+			return SessionCookie{}, err
+		}
 		return SessionCookie{}, ErrNoPassword
 	}
 	if err != nil {
+		release()
 		return SessionCookie{}, err
 	}
-	ok, rehash, err := Verify(hash, password, m.cfg.Params)
+	ok, rehash, err := m.verify(ctx, hash, password)
 	if err != nil {
+		release()
 		return SessionCookie{}, err
 	}
 	if !ok {
-		m.throttle.Fail(ip)
 		m.audit(ctx, ip, "login_failed", nil)
 		return SessionCookie{}, ErrBadPassword
 	}
+	release()
 	m.throttle.Success(ip)
 	if rehash && !m.envManaged {
-		if h, err := Hash(password, m.cfg.Params); err == nil {
+		if h, err := m.hash(ctx, password); err == nil {
 			_ = m.st.UpdatePasswordHash(ctx, h)
 		}
 	}
@@ -312,10 +349,12 @@ func (m *Manager) Login(ctx context.Context, password, ip, ua string, remember b
 
 // CompleteSetup sets the first password using the setup token and signs in.
 func (m *Manager) CompleteSetup(ctx context.Context, token, password, confirm, ip, ua string) (SessionCookie, error) {
-	if wait := m.throttle.Blocked(ip); wait > 0 {
+	release, wait := m.throttle.Reserve(ip)
+	if wait > 0 {
 		return SessionCookie{}, &ThrottledError{RetryAfter: wait}
 	}
 	if !m.SetupOpen(ctx) {
+		release()
 		return SessionCookie{}, ErrSetupClosed
 	}
 	m.mu.Lock()
@@ -323,17 +362,17 @@ func (m *Manager) CompleteSetup(ctx context.Context, token, password, confirm, i
 	m.mu.Unlock()
 	given := strings.ToUpper(strings.Join(strings.Fields(token), ""))
 	if subtle.ConstantTimeCompare([]byte(given), []byte(want)) != 1 {
-		m.throttle.Fail(ip)
 		m.audit(ctx, ip, "setup_failed", nil)
 		return SessionCookie{}, ErrBadSetupToken
 	}
+	release()
 	if password != confirm {
 		return SessionCookie{}, ErrPasswordsDiffer
 	}
 	if err := CheckPolicy(password); err != nil {
 		return SessionCookie{}, err
 	}
-	h, err := Hash(password, m.cfg.Params)
+	h, err := m.hash(ctx, password)
 	if err != nil {
 		return SessionCookie{}, err
 	}
@@ -397,25 +436,32 @@ func (m *Manager) ChangePassword(ctx context.Context, current, next, confirm, ip
 	if m.envManaged {
 		return SessionCookie{}, ErrEnvManaged
 	}
-	if wait := m.throttle.Blocked(ip); wait > 0 {
+	release, wait := m.throttle.Reserve(ip)
+	if wait > 0 {
 		return SessionCookie{}, &ThrottledError{RetryAfter: wait}
 	}
 	hash, _, err := m.st.PasswordHash(ctx)
 	if err != nil {
+		release()
 		return SessionCookie{}, err
 	}
-	if ok, _, err := Verify(hash, current, m.cfg.Params); err != nil || !ok {
-		m.throttle.Fail(ip)
+	ok, _, err := m.verify(ctx, hash, current)
+	if err != nil {
+		release()
+		return SessionCookie{}, err
+	}
+	if !ok {
 		m.audit(ctx, ip, "password_change_failed", nil)
 		return SessionCookie{}, ErrBadPassword
 	}
+	release()
 	if next != confirm {
 		return SessionCookie{}, ErrPasswordsDiffer
 	}
 	if err := CheckPolicy(next); err != nil {
 		return SessionCookie{}, err
 	}
-	h, err := Hash(next, m.cfg.Params)
+	h, err := m.hash(ctx, next)
 	if err != nil {
 		return SessionCookie{}, err
 	}
@@ -432,7 +478,7 @@ func (m *Manager) ResetPassword(ctx context.Context, next string) error {
 	if err := CheckPolicy(next); err != nil {
 		return err
 	}
-	h, err := Hash(next, m.cfg.Params)
+	h, err := m.hash(ctx, next)
 	if err != nil {
 		return err
 	}

@@ -323,6 +323,21 @@ func TestChannelCRUD(t *testing.T) {
 	if err := e.d.Test(ctx, ci.ID); err != nil {
 		t.Fatalf("password not kept: %v", Describe(err))
 	}
+	// The stored password must not follow a change of server or account.
+	for _, mut := range []func(*EmailConfig){
+		func(c *EmailConfig) { c.Host = "mail.example.net" },
+		func(c *EmailConfig) { c.Port = 2525 },
+		func(c *EmailConfig) { c.Username = "other@gmail.com" },
+	} {
+		moved := upd
+		mut(&moved.Email)
+		if _, err := e.d.UpdateEmailChannel(ctx, ci.ID, moved); err == nil {
+			t.Errorf("password kept for %+v", moved.Email)
+		}
+	}
+	if err := e.d.Test(ctx, ci.ID); err != nil {
+		t.Errorf("refused changes were saved: %v", Describe(err))
+	}
 	upd.Password = "wrong"
 	_, _ = e.d.UpdateEmailChannel(ctx, ci.ID, upd)
 	if err := e.d.Test(ctx, ci.ID); err == nil {

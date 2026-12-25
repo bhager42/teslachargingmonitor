@@ -38,7 +38,7 @@ explicit confirmation because it deletes data.
 
 | Function | Limit |
 |---|---|
-| Login and setup | 5 failed attempts per client IP and 50 globally per 15 minutes; then `429` with `Retry-After`. In memory (a restart clears it). Every attempt is audited. |
+| Login and setup | 5 failed attempts per client IP and 50 globally per 15 minutes; then `429` with `Retry-After`. Counted before the password is checked, so parallel attempts cannot pass the limit; one password hash is computed at a time. In memory (a restart clears it). Every attempt is audited. |
 | Setup token | One-time, 160-bit random, expires after 30 minutes, constant-time compare. |
 | Poll now | At most once per 10 seconds per Wall Connector. |
 | Polling | Minimum interval per device; one request in flight per device; retries at 30 s, 2 min and 5 min before "unreachable". |

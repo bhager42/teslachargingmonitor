@@ -272,7 +272,7 @@ func (s *Server) saveGateway(w http.ResponseWriter, r *http.Request, sess auth.S
 	g.PollInterval, g.ChargingInterval = time.Duration(iv)*time.Minute, time.Duration(ch)*time.Minute
 
 	// A new Gateway, or a new address, needs a confirmed certificate.
-	addrChanged := !has
+	addrChanged, newIdentity := !has, false
 	if has {
 		hp, err := s.gatewayHostPort(f.Address, f.AllowNonLAN)
 		if err != nil {
@@ -287,6 +287,9 @@ func (s *Server) saveGateway(w http.ResponseWriter, r *http.Request, sess auth.S
 			fail(http.StatusBadRequest, tr.T("gateway.err_confirm_cert"))
 			return
 		}
+		// The same certificate at a new address is the same Gateway (it holds
+		// the key); any other must not be sent the stored password.
+		newIdentity = has && !strings.EqualFold(f.Pin, existing.Pin)
 		g.Pin = f.Pin
 	}
 
@@ -301,6 +304,9 @@ func (s *Server) saveGateway(w http.ResponseWriter, r *http.Request, sess auth.S
 		g.PasswordEnc = enc
 	case !has:
 		fail(http.StatusBadRequest, tr.T("gateway_check.err_password"))
+		return
+	case newIdentity:
+		fail(http.StatusBadRequest, tr.T("gateway_check.err_password_again"))
 		return
 	}
 	if err := g.Normalize(); err != nil {
