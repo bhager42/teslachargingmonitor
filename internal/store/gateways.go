@@ -146,8 +146,10 @@ func (s *Store) CreateGateway(ctx context.Context, g Gateway, now time.Time) (Ga
 		return Gateway{}, err
 	}
 	g.CreatedAt, g.UpdatedAt = now.UTC().Truncate(time.Millisecond), now.UTC().Truncate(time.Millisecond)
-	res, err := s.db.ExecContext(ctx, `INSERT INTO gateways (name, address, allow_non_lan, enabled, pin_sha256,
-		password_enc, poll_interval_s, charging_interval_s, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	res, err := s.db.ExecContext(ctx, `INSERT INTO gateways (id, name, address, allow_non_lan, enabled, pin_sha256,
+		password_enc, poll_interval_s, charging_interval_s, created_at, updated_at)
+		VALUES ((SELECT MAX(COALESCE((SELECT MAX(id) FROM gateways), 0),
+		COALESCE((SELECT last_id FROM deleted_ids WHERE kind = 'gateway'), 0)) + 1), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		g.Name, g.Address, b2i(g.AllowNonLAN), b2i(g.Enabled), g.Pin, g.PasswordEnc,
 		int64(g.PollInterval/time.Second), int64(g.ChargingInterval/time.Second), ms(g.CreatedAt), ms(g.UpdatedAt))
 	if err != nil {

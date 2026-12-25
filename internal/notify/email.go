@@ -191,6 +191,20 @@ func classify(err error, stage string) *SendError {
 	return se
 }
 
+// PartialError means the message was sent, but some recipients were refused.
+type PartialError struct {
+	Accepted  []string // recipients the message went to
+	Temporary bool     // a refusal may be temporary: retry those recipients
+	Err       error    // the refusals
+	refused   []string
+}
+
+func (e *PartialError) Error() string {
+	return tr.T("notify.partial", "addresses", strings.Join(e.refused, ", "), "error", e.Err.Error())
+}
+
+func (e *PartialError) Unwrap() error { return e.Err }
+
 // emailSender sends one message with one configuration.
 type emailSender struct {
 	cfg      EmailConfig
@@ -198,9 +212,15 @@ type emailSender struct {
 	roots    *x509.CertPool // nil = system roots
 	timeout  time.Duration
 	now      func() time.Time
+	skip     map[string]bool // recipients that already have this message
 }
 
+// send delivers m to every recipient the server accepts. It returns a
+// *PartialError when only some were accepted, else a *SendError.
 func (s emailSender) send(ctx context.Context, m Message) error {
+	if !slices.ContainsFunc(s.cfg.To, func(to string) bool { return !s.skip[to] }) {
+		return nil // the recipients still waiting were removed from the channel
+	}
 	if s.timeout == 0 {
 		s.timeout = 60 * time.Second
 	}
@@ -252,10 +272,30 @@ func (s emailSender) send(ctx context.Context, m Message) error {
 	if err := c.Mail(s.cfg.From); err != nil {
 		return classify(err, "sender")
 	}
+	var accepted, refused []string
+	var refusals []error
+	temporary := false
 	for _, to := range s.cfg.To {
-		if err := c.Rcpt(to); err != nil {
-			return classify(fmt.Errorf("%s: %w", to, err), "recipient")
+		if s.skip[to] {
+			continue
 		}
+		err := c.Rcpt(to)
+		if err == nil {
+			accepted = append(accepted, to)
+			continue
+		}
+		err = fmt.Errorf("%s: %w", to, err)
+		var tp *textproto.Error
+		if !errors.As(err, &tp) || tp.Code == 421 {
+			return classify(err, "recipient") // the connection is gone
+		}
+		temporary = temporary || tp.Code < 500
+		refused, refusals = append(refused, to), append(refusals, err)
+	}
+	if len(accepted) == 0 {
+		se := classify(errors.Join(refusals...), "recipient")
+		se.Permanent = !temporary
+		return se
 	}
 	w, err := c.Data()
 	if err != nil {
@@ -268,6 +308,9 @@ func (s emailSender) send(ctx context.Context, m Message) error {
 		return classify(err, "data")
 	}
 	_ = c.Quit()
+	if len(refused) > 0 {
+		return &PartialError{Accepted: accepted, Temporary: temporary, Err: errors.Join(refusals...), refused: refused}
+	}
 	return nil
 }
 

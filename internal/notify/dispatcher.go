@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/bhager42/teslachargingmonitor/internal/alerts"
@@ -52,6 +53,20 @@ type Dispatcher struct {
 	box  *secrets.Box
 	cfg  Config
 	wake chan struct{}
+
+	mu sync.Mutex
+	// progress remembers what was sent for deliveries still pending in the
+	// database, so a failed database write or a retry for one recipient
+	// never sends anyone the same message twice.
+	progress map[int64]*progress
+}
+
+type progress struct {
+	accepted map[string]bool // recipients that have the message
+	done     bool            // no more sending; only the outcome is unsaved
+	errText  string          // refused recipients, if any
+	attempts int
+	at       time.Time
 }
 
 // New returns a Dispatcher; box encrypts channel credentials.
@@ -74,7 +89,7 @@ func New(st *store.Store, box *secrets.Box, cfg Config) *Dispatcher {
 	if cfg.PollEvery == 0 {
 		cfg.PollEvery = 30 * time.Second
 	}
-	return &Dispatcher{st: st, box: box, cfg: cfg, wake: make(chan struct{}, 1)}
+	return &Dispatcher{st: st, box: box, cfg: cfg, wake: make(chan struct{}, 1), progress: map[int64]*progress{}}
 }
 
 // EmailSettings creates or updates an email channel.
@@ -385,11 +400,14 @@ func (d *Dispatcher) Run(ctx context.Context, batches <-chan []alerts.Notificati
 		}
 	}()
 	for {
-		if err := d.DeliverDue(ctx); err != nil && ctx.Err() == nil {
-			d.cfg.Logger.Error("delivering notifications", "err", err)
+		derr := d.DeliverDue(ctx)
+		if derr != nil && ctx.Err() == nil {
+			d.cfg.Logger.Error("delivering notifications", "err", derr)
 		}
 		wait := d.cfg.PollEvery
-		if next, ok, err := d.st.NextDeliveryAt(ctx); err == nil && ok {
+		// After an error (e.g. a full disk) a delivery may still be due:
+		// wait instead of trying again at once.
+		if next, ok, err := d.st.NextDeliveryAt(ctx); derr == nil && err == nil && ok {
 			wait = min(wait, max(next.Sub(d.cfg.Now()), 0))
 		}
 		t := time.NewTimer(wait)
@@ -404,22 +422,58 @@ func (d *Dispatcher) Run(ctx context.Context, batches <-chan []alerts.Notificati
 	}
 }
 
-// DeliverDue attempts every due delivery once.
+// DeliverDue attempts every due delivery once; an error with one does not
+// hold up the others.
 func (d *Dispatcher) DeliverDue(ctx context.Context) error {
 	due, err := d.st.DueDeliveries(ctx, d.cfg.Now(), 50)
 	if err != nil {
 		return err
 	}
+	var errs []error
 	for _, del := range due {
+		if ctx.Err() != nil {
+			break
+		}
 		if err := d.deliver(ctx, del); err != nil {
-			return err
+			errs = append(errs, fmt.Errorf("delivery %d: %w", del.ID, err))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
+}
+
+// finish saves the outcome of a delivery that was sent.
+func (d *Dispatcher) finish(ctx context.Context, del store.Delivery, p *progress) error {
+	var err error
+	if p.errText == "" {
+		err = d.st.MarkDeliverySent(ctx, del.ID, p.attempts, p.at)
+	} else {
+		err = d.st.MarkDeliveryPartlySent(ctx, del.ID, p.attempts, p.at, p.errText)
+	}
+	if err != nil {
+		return err // still pending: saved on the next round, without sending
+	}
+	delete(d.progress, del.ID)
+	return d.recordSent(ctx, del.ChannelID, p.errText, p.at)
+}
+
+// recordSent updates a channel's health after a send; errText names refused
+// recipients, which the owner needs to see even though others got it.
+func (d *Dispatcher) recordSent(ctx context.Context, channelID int64, errText string, now time.Time) error {
+	err := d.st.RecordChannelResult(ctx, channelID, true, "", now)
+	if errText != "" {
+		err = errors.Join(err, d.st.RecordChannelResult(ctx, channelID, false, errText, now))
+	}
+	return err
 }
 
 func (d *Dispatcher) deliver(ctx context.Context, del store.Delivery) error {
 	log := d.cfg.Logger.With("delivery_id", del.ID, "channel_id", del.ChannelID)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	p := d.progress[del.ID]
+	if p != nil && p.done {
+		return d.finish(ctx, del, p)
+	}
 	ch, err := d.st.NotifyChannel(ctx, del.ChannelID)
 	if err != nil {
 		return err
@@ -431,24 +485,44 @@ func (d *Dispatcher) deliver(ctx context.Context, del store.Delivery) error {
 	attempts := del.Attempts + 1
 	snd, err := d.sender(ch)
 	if err == nil {
+		if p != nil {
+			snd.skip = p.accepted
+		}
 		err = snd.send(ctx, msg)
 	}
 	now := d.cfg.Now()
+	var pe *PartialError
+	partial := errors.As(err, &pe)
+	if partial {
+		if p == nil {
+			p = &progress{accepted: map[string]bool{}}
+			d.progress[del.ID] = p
+		}
+		for _, to := range pe.Accepted {
+			p.accepted[to] = true
+		}
+	}
 	if err == nil {
 		log.Info("notification sent", "channel", ch.Name, "subject", msg.Subject, "attempts", attempts)
-		if err := d.st.RecordChannelResult(ctx, ch.ID, true, "", now); err != nil {
-			return err
-		}
-		return d.st.MarkDeliverySent(ctx, del.ID, attempts, now)
+		p = &progress{done: true, attempts: attempts, at: now}
+		d.progress[del.ID] = p
+		return d.finish(ctx, del, p)
 	}
-	if ctx.Err() != nil {
+	if ctx.Err() != nil && !partial {
 		return nil // shutting down: leave it pending
 	}
 	text := Describe(err)
-	_ = d.st.RecordChannelResult(ctx, ch.ID, false, text, now)
 	var se *SendError
-	permanent := errors.As(err, &se) && se.Permanent
-	if permanent || now.Sub(del.CreatedAt) >= d.cfg.GiveUpAfter {
+	permanent := partial && !pe.Temporary || errors.As(err, &se) && se.Permanent
+	giveUp := permanent || now.Sub(del.CreatedAt) >= d.cfg.GiveUpAfter
+	if giveUp && p != nil {
+		// Some recipients have it: sent, with a note about the others.
+		log.Warn("notification refused for some recipients", "channel", ch.Name, "attempts", attempts, "err", text)
+		p.done, p.errText, p.attempts, p.at = true, text, attempts, now
+		return d.finish(ctx, del, p)
+	}
+	_ = d.st.RecordChannelResult(ctx, ch.ID, false, text, now)
+	if giveUp {
 		log.Error("notification delivery failed; giving up", "channel", ch.Name, "attempts", attempts, "err", text)
 		return d.st.MarkDeliveryFailed(ctx, del.ID, attempts, text)
 	}
@@ -488,6 +562,11 @@ func (d *Dispatcher) SendNow(ctx context.Context, id int64, msg Message) error {
 		return err
 	}
 	err = snd.send(ctx, msg)
+	var pe *PartialError
+	if errors.As(err, &pe) {
+		_ = d.recordSent(ctx, ch.ID, pe.Error(), d.cfg.Now())
+		return err
+	}
 	_ = d.st.RecordChannelResult(ctx, ch.ID, err == nil, describeOrEmpty(err), d.cfg.Now())
 	return err
 }

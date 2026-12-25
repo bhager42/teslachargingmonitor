@@ -146,9 +146,10 @@ func (s *Store) CreateDevice(ctx context.Context, d Device, now time.Time) (Devi
 		return Device{}, err
 	}
 	d.CreatedAt, d.UpdatedAt = now.UTC().Truncate(time.Millisecond), now.UTC().Truncate(time.Millisecond)
-	res, err := s.db.ExecContext(ctx, `INSERT INTO devices (name, address, allow_non_lan, enabled, poll_interval_s,
+	res, err := s.db.ExecContext(ctx, `INSERT INTO devices (id, name, address, allow_non_lan, enabled, poll_interval_s,
 		plugged_interval_s, fast_when_plugged, nominal_voltage_v, nominal_hz, breaker_a, max_current_a, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES ((SELECT MAX(COALESCE((SELECT MAX(id) FROM devices), 0),
+		COALESCE((SELECT last_id FROM deleted_ids WHERE kind = 'device'), 0)) + 1), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		d.Name, d.Address, b2i(d.AllowNonLAN), b2i(d.Enabled), int64(d.PollInterval/time.Second),
 		int64(d.PluggedInterval/time.Second), b2i(d.FastWhenPlugged), d.NominalVoltageV, d.NominalHz,
 		nullIfZero(d.BreakerA), nullIfZero(d.MaxCurrentA), ms(d.CreatedAt), ms(d.UpdatedAt))

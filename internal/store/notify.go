@@ -261,6 +261,13 @@ func (s *Store) MarkDeliverySent(ctx context.Context, id int64, attempts int, no
 	return err
 }
 
+// MarkDeliveryPartlySent completes a delivery that some recipients refused.
+func (s *Store) MarkDeliveryPartlySent(ctx context.Context, id int64, attempts int, now time.Time, errText string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE notify_deliveries SET status = 'sent', attempts = ?, sent_at = ?,
+		last_error = ? WHERE id = ?`, attempts, ms(now), truncateText(errText), id)
+	return err
+}
+
 // MarkDeliveryRetry schedules another attempt.
 func (s *Store) MarkDeliveryRetry(ctx context.Context, id int64, attempts int, next time.Time, errText string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE notify_deliveries SET attempts = ?, next_attempt_at = ?, last_error = ?

@@ -35,19 +35,33 @@ const (
 
 // State is the persisted per-(rule, device) state.
 type State struct {
-	Status      Status             `json:"status"`
-	Severity    Severity           `json:"severity"`
-	BreachStart time.Time          `json:"breach_start,omitzero"`
-	GapOK       bool               `json:"gap_ok,omitempty"`
-	Samples     int                `json:"samples,omitempty"`
-	Notified    bool               `json:"notified,omitempty"` // firing notice sent this episode
-	LastNotify  time.Time          `json:"last_notify,omitzero"`
-	LastSample  time.Time          `json:"last_sample,omitzero"`
-	Counter     int                `json:"counter,omitempty"`
-	Baseline    map[string]float64 `json:"baseline,omitempty"`
+	Status      Status    `json:"status"`
+	Severity    Severity  `json:"severity"`
+	BreachStart time.Time `json:"breach_start,omitzero"`
+	GapOK       bool      `json:"gap_ok,omitempty"`
+	Samples     int       `json:"samples,omitempty"`
+	Notified    bool      `json:"notified,omitempty"` // firing notice sent this episode
+	// NotifiedSeverity is the severity the owner was last told about, so an
+	// escalation held back by a snooze is still sent afterwards.
+	NotifiedSeverity Severity           `json:"notified_severity,omitempty"`
+	LastNotify       time.Time          `json:"last_notify,omitzero"`
+	LastSample       time.Time          `json:"last_sample,omitzero"`
+	Counter          int                `json:"counter,omitempty"`
+	Baseline         map[string]float64 `json:"baseline,omitempty"`
 }
 
 func newState() *State { return &State{Status: StatusOK} }
+
+// cleared is s with its alert ended: what later polls compare against
+// (cooldown, counters and baselines) is kept.
+func (s *State) cleared() *State {
+	return &State{Status: StatusOK, LastSample: s.LastSample, LastNotify: s.LastNotify, Counter: s.Counter, Baseline: s.Baseline}
+}
+
+// markNotified records that the owner was told about severity sev at now.
+func (s *State) markNotified(sev Severity, now time.Time) {
+	s.Notified, s.NotifiedSeverity, s.LastNotify = true, sev, now
+}
 
 // current is the severity hysteresis should compare against.
 func (s *State) current() Severity {
@@ -228,10 +242,54 @@ func (e *Engine) SetConfig(ctx context.Context, ruleKey string, deviceID int64, 
 	if err := def.Validate(c); err != nil {
 		return err
 	}
-	return e.st.SaveRuleOverride(ctx, store.RuleOverride{
+	if err := e.st.SaveRuleOverride(ctx, store.RuleOverride{
 		RuleKey: ruleKey, DeviceID: deviceID, Enabled: c.Enabled, Params: c.Params, For: c.For,
 		Cooldown: c.Cooldown, Repeat: c.Repeat, MinSamples: c.MinSamples, NotifyResolved: c.NotifyResolved,
-	}, now)
+	}, now); err != nil {
+		return err
+	}
+	return e.clearDisabled(ctx, ruleKey, now)
+}
+
+// clearDisabled ends the rule's alerts wherever the rule is now disabled,
+// so they do not stay active until the next poll (which may never come for
+// a paused device; evaluate covers changes made by the CLI).
+func (e *Engine) clearDisabled(ctx context.Context, ruleKey string, now time.Time) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	next := map[stateKey]*State{}
+	var rows []store.AlertStateRow
+	for k, st := range e.states {
+		if k.rule != ruleKey || st.Status == StatusOK {
+			continue
+		}
+		cfgs, err := e.Configs(ctx, k.device)
+		if err != nil {
+			return err
+		}
+		if cfgs[ruleKey].Enabled {
+			continue
+		}
+		next[k] = st.cleared()
+		row, err := stateRow(k, next[k])
+		if err != nil {
+			return err
+		}
+		rows = append(rows, row)
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	if err := e.st.SaveAlertResult(ctx, rows, nil, now); err != nil {
+		return err
+	}
+	maps.Copy(e.states, next)
+	return nil
+}
+
+func stateRow(k stateKey, st *State) (store.AlertStateRow, error) {
+	js, err := json.Marshal(st)
+	return store.AlertStateRow{RuleKey: k.rule, DeviceID: k.device, GatewayID: k.gateway, JSON: js}, err
 }
 
 // Run processes poller updates until the channel closes or ctx ends.
@@ -282,13 +340,27 @@ func (e *Engine) evaluate(ctx context.Context, kind Subject, sub subject, cfgs m
 	var rows []store.AlertStateRow
 	var events []store.AlertEvent
 	var batch []Notification
+	// New states take effect only once saved: if the save fails, the next
+	// poll evaluates from the old state and the alert is not lost.
+	next := map[stateKey]*State{}
 	for _, def := range definitions {
 		cfg := cfgs[def.Key]
-		if !cfg.Enabled || def.Subject != kind {
+		if def.Subject != kind {
 			continue
 		}
 		k := stateKey{def.Key, sub.device, sub.gateway}
 		prev, ok := e.states[k]
+		if !cfg.Enabled {
+			if ok && prev.Status != StatusOK {
+				next[k] = prev.cleared()
+				row, err := stateRow(k, next[k])
+				if err != nil {
+					return nil, err
+				}
+				rows = append(rows, row)
+			}
+			continue
+		}
 		if !ok {
 			prev = newState()
 		}
@@ -298,16 +370,17 @@ func (e *Engine) evaluate(ctx context.Context, kind Subject, sub subject, cfgs m
 			events = append(events, store.AlertEvent{RuleKey: def.Key, DeviceID: sub.device, GatewayID: sub.gateway,
 				TS: in.At, Kind: n.kind, Severity: n.sev.String(), Message: n.msg, Value: n.value, Notified: n.notify})
 		}
-		js, err := json.Marshal(st)
+		row, err := stateRow(k, st)
 		if err != nil {
 			return nil, err
 		}
-		rows = append(rows, store.AlertStateRow{RuleKey: def.Key, DeviceID: sub.device, GatewayID: sub.gateway, JSON: js})
-		e.states[k] = st
+		rows = append(rows, row)
+		next[k] = st
 	}
 	if err := e.st.SaveAlertResult(ctx, rows, events, in.At); err != nil {
 		return nil, err
 	}
+	maps.Copy(e.states, next)
 	for _, ev := range events {
 		def, _ := Lookup(ev.RuleKey)
 		sev, _ := ParseSeverity(ev.Severity)
@@ -379,8 +452,7 @@ func step(def Definition, cfg Config, in Input, st *State, isSnoozed bool) []not
 		if st.Status == StatusFiring && cfg.NotifyResolved && st.Notified {
 			out = append(out, notice{KindResolved, st.Severity, def.Title + " resolved. " + res.Message, res.Value, !isSnoozed})
 		}
-		counter, baseline := st.Counter, st.Baseline
-		*st = State{Status: StatusOK, LastSample: now, LastNotify: st.LastNotify, Counter: counter, Baseline: baseline}
+		*st = *st.cleared()
 		return out
 	}
 
@@ -399,30 +471,41 @@ func step(def Definition, cfg Config, in Input, st *State, isSnoozed bool) []not
 		if st.Samples < cfg.MinSamples || (now.Sub(st.BreachStart) < cfg.For && !st.GapOK) {
 			return out
 		}
-		st.Status, st.Severity, st.Notified = StatusFiring, res.Severity, false
+		st.Status, st.Severity, st.Notified, st.NotifiedSeverity = StatusFiring, res.Severity, false, None
 		n := notice{KindFiring, res.Severity, res.Message, res.Value, canFire()}
 		if n.notify {
-			st.Notified, st.LastNotify = true, now
+			st.markNotified(res.Severity, now)
 		}
 		out = append(out, n)
 	case StatusFiring:
+		if st.Notified && st.NotifiedSeverity == None {
+			st.NotifiedSeverity = st.Severity // saved by a version without this field
+		}
+		// After de-escalating, reaching the old severity again is news.
+		st.NotifiedSeverity = min(st.NotifiedSeverity, res.Severity)
 		switch {
 		case res.Severity > st.Severity:
 			st.Severity = res.Severity
 			n := notice{KindEscalated, res.Severity, res.Message, res.Value, !isSnoozed}
 			if n.notify {
-				st.Notified, st.LastNotify = true, now
+				st.markNotified(res.Severity, now)
 			}
 			out = append(out, n)
 		case !st.Notified && canFire():
 			// Firing notice was held back by cooldown or snooze; send it now.
 			st.Severity = res.Severity
-			st.Notified, st.LastNotify = true, now
+			st.markNotified(res.Severity, now)
 			out = append(out, notice{KindFiring, res.Severity, res.Message, res.Value, true})
-		case st.Notified && cfg.Repeat > 0 && res.Severity == Critical && now.Sub(st.LastNotify) >= cfg.Repeat:
+		case st.Notified && res.Severity > st.NotifiedSeverity && !isSnoozed:
+			// Escalated during a snooze that is now over.
 			st.Severity = res.Severity
-			st.LastNotify = now
-			out = append(out, notice{KindRepeat, res.Severity, "Still active: " + res.Message, res.Value, !isSnoozed})
+			st.markNotified(res.Severity, now)
+			out = append(out, notice{KindEscalated, res.Severity, res.Message, res.Value, true})
+		case st.Notified && cfg.Repeat > 0 && res.Severity == Critical && !isSnoozed && now.Sub(st.LastNotify) >= cfg.Repeat:
+			// A reminder due during a snooze waits for its end.
+			st.Severity = res.Severity
+			st.markNotified(res.Severity, now)
+			out = append(out, notice{KindRepeat, res.Severity, "Still active: " + res.Message, res.Value, true})
 		default:
 			st.Severity = res.Severity // de-escalation is silent
 		}
